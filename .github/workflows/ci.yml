@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify repository inputs
+        run: |
+          python - <<'PYCODE'
+          import subprocess
+          from html.parser import HTMLParser
+          from pathlib import Path
+          names = subprocess.check_output(['git','ls-files','-z','--','*.html']).decode().split('\0')
+          pages = [Path(n) for n in names if n and not n.startswith('_site/')]
+          assert pages, 'No tracked HTML sources'
+          for page in pages:
+              parser = HTMLParser()
+              try: data = page.read_text(encoding='utf-8-sig')
+              except UnicodeDecodeError: data = page.read_text(encoding='cp949')
+              parser.feed(data)
+              parser.close()
+          print(f'Parsed {len(pages)} HTML sources')
+          PYCODE
+
+  ci-gate:
+    name: CI Gate
+    if: ${{ always() }}
+    needs: [verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all CI jobs to pass
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        run: exit 1
